@@ -74,6 +74,9 @@ public class SecurityConfig {
     @Value("${app.auth.cookie-domain:}")
     private String csrfCookieDomain;
 
+    @Value("${app.security.require-https:false}")
+    private boolean requireHttps;
+
     @Bean
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http,
@@ -93,6 +96,9 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/ai/**").denyAll()
                         .requestMatchers(
                                 "/api/v1/auth/login",
+                                "/api/v1/auth/admin/login",
+                                "/api/v1/auth/admin/email/verify",
+                                "/api/v1/auth/admin/email/resend",
                                 "/api/v1/auth/register",
                                 "/api/v1/auth/logout",
                                 "/api/v1/auth/csrf",
@@ -114,6 +120,7 @@ public class SecurityConfig {
                                 "/api/v1/categories", "/api/v1/categories/**",
                                 "/api/v1/products", "/api/v1/products/**"
                         ).permitAll()
+                        .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
                         .anyRequest().authenticated()
                 )
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED))
@@ -134,6 +141,10 @@ public class SecurityConfig {
                         .addHeaderWriter(new StaticHeadersWriter("Permissions-Policy",
                                 "geolocation=(), camera=(), microphone=(), payment=()"))
                 );
+
+        if (requireHttps) {
+            http.requiresChannel(channel -> channel.anyRequest().requiresSecure());
+        }
 
         return http.build();
     }
