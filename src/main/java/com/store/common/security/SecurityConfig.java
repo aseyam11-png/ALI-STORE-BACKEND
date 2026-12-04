@@ -90,6 +90,7 @@ public class SecurityConfig {
                                 new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED),
                                 new AntPathRequestMatcher("/api/**")))
                 .authorizeHttpRequests(auth -> auth
+                        .requestMatchers("/api/v1/ai/**").denyAll()
                         .requestMatchers(
                                 "/api/v1/auth/login",
                                 "/api/v1/auth/register",
@@ -104,8 +105,6 @@ public class SecurityConfig {
                                 "/login/oauth2/code/**",
                                 "/api/v1/integrations/suppliers/shipments/update",
                                 "/api/v1/search/suggestions",
-                                "/api/v1/ai/ask",
-                                "/api/v1/ai/discover",
                                 "/api/v1/health/**",
                                 "/actuator/health",
                                 "/actuator/health/**",
