@@ -97,6 +97,34 @@ class SupplierInventoryEndpointPolicyTest {
     }
 
     @Test
+    void rejectsUniqueLocalAndIpv4MappedPrivateIpv6DnsResults() {
+        SupplierInventoryEndpointPolicy policy = new SupplierInventoryEndpointPolicy(
+                new SupplierInventoryDnsResolver() {
+                    @Override
+                    public InetAddress[] resolve(String hostname) {
+                        byte[] mappedLoopback = new byte[16];
+                        mappedLoopback[10] = (byte) 0xff;
+                        mappedLoopback[11] = (byte) 0xff;
+                        mappedLoopback[12] = 127;
+                        mappedLoopback[15] = 1;
+                        try {
+                            return new InetAddress[] {
+                                    address("fc00::1"),
+                                    InetAddress.getByAddress(mappedLoopback)
+                            };
+                        } catch (UnknownHostException ex) {
+                            throw new IllegalArgumentException(ex);
+                        }
+                    }
+                },
+                "api.partner.example");
+
+        assertThrows(
+                BusinessException.class,
+                () -> policy.validateBaseUrl("https://api.partner.example"));
+    }
+
+    @Test
     void failsClosedWhenDnsCannotResolveTheAllowlistedHost() {
         SupplierInventoryEndpointPolicy policy = new SupplierInventoryEndpointPolicy(
                 new SupplierInventoryDnsResolver() {
