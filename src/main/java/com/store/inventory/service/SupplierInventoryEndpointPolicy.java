@@ -137,13 +137,22 @@ public class SupplierInventoryEndpointPolicy {
                 return isNonPublicIpv4(Arrays.copyOfRange(bytes, 12, 16));
             }
 
-            return (first & 0xfe) == 0xfc
-                    || first == 0xff
-                    || (first == 0xfe && (bytes[1] & 0xc0) == 0x80)
-                    || (first == 0x20
-                        && (bytes[1] & 0xff) == 0x01
-                        && (bytes[2] & 0xff) == 0x0d
-                        && (bytes[3] & 0xff) == 0xb8);
+            if ((first & 0xe0) != 0x20) {
+                // Permit only IPv6 global-unicast space (2000::/3).
+                // This excludes NAT64, unique-local, link-local, multicast,
+                // IPv4-compatible, and other non-global translation ranges.
+                return true;
+            }
+
+            int second = bytes[1] & 0xff;
+            int third = bytes[2] & 0xff;
+            boolean specialPurpose2001 =
+                    first == 0x20 && second == 0x01 && third <= 0x01;
+            boolean documentation = first == 0x20 && second == 0x01
+                    && third == 0x0d && (bytes[3] & 0xff) == 0xb8;
+            boolean sixToFour = first == 0x20 && second == 0x02;
+
+            return specialPurpose2001 || documentation || sixToFour;
         }
 
         return false;
