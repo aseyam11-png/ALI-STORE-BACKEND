@@ -127,13 +127,13 @@ class SupplierInventoryEndpointPolicyTest {
     @Test
     void rejectsNat64AndSixToFourIpv6Destinations() {
         SupplierInventoryEndpointPolicy nat64Policy = new SupplierInventoryEndpointPolicy(
-                hostname -> new InetAddress[] { address("64:ff9b::a00:1") },
+                resolverFor("64:ff9b::a00:1"),
                 "api.partner.example");
         SupplierInventoryEndpointPolicy sixToFourPolicy = new SupplierInventoryEndpointPolicy(
-                hostname -> new InetAddress[] { address("2002:0a00:0001::1") },
+                resolverFor("2002:0a00:0001::1"),
                 "api.partner.example");
         SupplierInventoryEndpointPolicy specialPurposePolicy = new SupplierInventoryEndpointPolicy(
-                hostname -> new InetAddress[] { address("2001:0000::1") },
+                resolverFor("2001:0000::1"),
                 "api.partner.example");
 
         assertThrows(
@@ -174,6 +174,15 @@ class SupplierInventoryEndpointPolicyTest {
                     }
                 },
                 allowedHosts);
+    }
+
+    private static SupplierInventoryDnsResolver resolverFor(String ipAddress) {
+        return new SupplierInventoryDnsResolver() {
+            @Override
+            public InetAddress[] resolve(String hostname) {
+                return new InetAddress[] { address(ipAddress) };
+            }
+        };
     }
 
     private static InetAddress address(String value) {
