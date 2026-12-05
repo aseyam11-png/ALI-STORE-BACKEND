@@ -1,7 +1,6 @@
 package com.store.inventory.service;
 
 import com.store.common.exception.BusinessException;
-import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -17,13 +16,18 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 @Component
-@RequiredArgsConstructor
 public class SupplierInventoryEndpointPolicy {
 
     private final SupplierInventoryDnsResolver dnsResolver;
 
-    @Value("${app.inventory-sync.allowed-hosts:}")
-    private String configuredAllowedHosts;
+    private final String configuredAllowedHosts;
+
+    public SupplierInventoryEndpointPolicy(
+            SupplierInventoryDnsResolver dnsResolver,
+            @Value("${app.inventory-sync.allowed-hosts:}") String configuredAllowedHosts) {
+        this.dnsResolver = dnsResolver;
+        this.configuredAllowedHosts = configuredAllowedHosts;
+    }
 
     public URI validateBaseUrl(String rawUrl) {
         if (rawUrl == null || rawUrl.isBlank()) {
