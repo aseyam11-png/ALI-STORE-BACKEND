@@ -110,9 +110,6 @@ public class HttpSupplierInventoryClient implements SupplierInventoryClient {
         } catch (RestClientException ex) {
             throw new IllegalStateException(
                     "Supplier inventory request failed", ex);
-        } catch (IOException ex) {
-            throw new IllegalStateException(
-                    "Supplier inventory response could not be decoded", ex);
         }
     }
 
