@@ -115,9 +115,15 @@ class SupplierInventoryEndpointPolicyTest {
     private static SupplierInventoryEndpointPolicy policy(
             String allowedHosts,
             InetAddress result) {
-        SupplierInventoryEndpointPolicy policy = new SupplierInventoryEndpointPolicy(
-                hostname -> new InetAddress[] { result },
+        return new SupplierInventoryEndpointPolicy(
+                new SupplierInventoryDnsResolver() {
+                    @Override
+                    public InetAddress[] resolve(String hostname) {
+                        return new InetAddress[] { result };
+                    }
+                },
                 allowedHosts);
+    }
 
     private static InetAddress address(String value) {
         try {
