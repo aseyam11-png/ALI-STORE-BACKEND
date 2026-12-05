@@ -8,7 +8,6 @@ import com.store.supplier.service.SupplierCredentialResolver;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
-import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
@@ -63,7 +62,7 @@ public class HttpSupplierInventoryClient implements SupplierInventoryClient {
             @Override
             protected void prepareConnection(
                     HttpURLConnection connection,
-                    HttpMethod httpMethod) throws IOException {
+                    String httpMethod) throws IOException {
                 super.prepareConnection(connection, httpMethod);
                 // Never forward the supplier bearer token through an unvalidated redirect.
                 connection.setInstanceFollowRedirects(false);
