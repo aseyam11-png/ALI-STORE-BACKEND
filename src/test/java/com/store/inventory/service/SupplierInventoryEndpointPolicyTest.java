@@ -125,6 +125,29 @@ class SupplierInventoryEndpointPolicyTest {
     }
 
     @Test
+    void rejectsNat64AndSixToFourIpv6Destinations() {
+        SupplierInventoryEndpointPolicy nat64Policy = new SupplierInventoryEndpointPolicy(
+                hostname -> new InetAddress[] { address("64:ff9b::a00:1") },
+                "api.partner.example");
+        SupplierInventoryEndpointPolicy sixToFourPolicy = new SupplierInventoryEndpointPolicy(
+                hostname -> new InetAddress[] { address("2002:0a00:0001::1") },
+                "api.partner.example");
+        SupplierInventoryEndpointPolicy specialPurposePolicy = new SupplierInventoryEndpointPolicy(
+                hostname -> new InetAddress[] { address("2001:0000::1") },
+                "api.partner.example");
+
+        assertThrows(
+                BusinessException.class,
+                () -> nat64Policy.validateBaseUrl("https://api.partner.example"));
+        assertThrows(
+                BusinessException.class,
+                () -> sixToFourPolicy.validateBaseUrl("https://api.partner.example"));
+        assertThrows(
+                BusinessException.class,
+                () -> specialPurposePolicy.validateBaseUrl("https://api.partner.example"));
+    }
+
+    @Test
     void failsClosedWhenDnsCannotResolveTheAllowlistedHost() {
         SupplierInventoryEndpointPolicy policy = new SupplierInventoryEndpointPolicy(
                 new SupplierInventoryDnsResolver() {
