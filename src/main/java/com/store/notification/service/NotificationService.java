@@ -36,7 +36,18 @@ public class NotificationService {
                 .collect(Collectors.toList());
     }
 
+    @Transactional
     public NotificationResponse sendNotification(SendNotificationRequest request) {
+        User recipient = userRepository.findByIdForUpdate(request.getUserId())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Customer not found with id: " + request.getUserId()));
+
+        if (!Boolean.TRUE.equals(recipient.getIsEnabled())
+                || recipient.getRole() == null
+                || !"ROLE_CUSTOMER".equals(recipient.getRole().getName())) {
+            throw new ForbiddenException("Notifications can only be sent to enabled customer accounts");
+        }
+
         Notification notification = Notification.builder()
                 .userId(request.getUserId())
                 .title(request.getTitle())
