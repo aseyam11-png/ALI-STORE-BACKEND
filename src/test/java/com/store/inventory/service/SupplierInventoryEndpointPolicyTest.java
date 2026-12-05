@@ -88,8 +88,8 @@ class SupplierInventoryEndpointPolicyTest {
                     public InetAddress[] resolve(String hostname) {
                         return new InetAddress[] { PUBLIC_ADDRESS, address("127.0.0.1") };
                     }
-                });
-        setAllowedHosts(policy, "api.partner.example");
+                },
+                "api.partner.example");
 
         assertThrows(
                 BusinessException.class,
@@ -104,8 +104,8 @@ class SupplierInventoryEndpointPolicyTest {
                     public InetAddress[] resolve(String hostname) throws UnknownHostException {
                         throw new UnknownHostException(hostname);
                     }
-                });
-        setAllowedHosts(policy, "api.partner.example");
+                },
+                "api.partner.example");
 
         assertThrows(
                 BusinessException.class,
@@ -116,22 +116,8 @@ class SupplierInventoryEndpointPolicyTest {
             String allowedHosts,
             InetAddress result) {
         SupplierInventoryEndpointPolicy policy = new SupplierInventoryEndpointPolicy(
-                hostname -> new InetAddress[] { result });
-        setAllowedHosts(policy, allowedHosts);
-        return policy;
-    }
-
-    private static void setAllowedHosts(
-            SupplierInventoryEndpointPolicy policy,
-            String allowedHosts) {
-        try {
-            var field = SupplierInventoryEndpointPolicy.class.getDeclaredField("configuredAllowedHosts");
-            field.setAccessible(true);
-            field.set(policy, allowedHosts);
-        } catch (ReflectiveOperationException ex) {
-            throw new IllegalStateException(ex);
-        }
-    }
+                hostname -> new InetAddress[] { result },
+                allowedHosts);
 
     private static InetAddress address(String value) {
         try {
