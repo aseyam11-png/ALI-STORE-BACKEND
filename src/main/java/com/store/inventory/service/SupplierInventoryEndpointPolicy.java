@@ -123,23 +123,20 @@ public class SupplierInventoryEndpointPolicy {
 
         byte[] bytes = address.getAddress();
         if (address instanceof Inet4Address && bytes.length == 4) {
-            int a = bytes[0] & 0xff;
-            int b = bytes[1] & 0xff;
-            int c = bytes[2] & 0xff;
-
-            return a == 0
-                    || (a == 100 && b >= 64 && b <= 127)
-                    || (a == 192 && b == 0)
-                    || (a == 192 && b == 0 && c == 2)
-                    || (a == 192 && b == 88 && c == 99)
-                    || (a == 198 && (b == 18 || b == 19))
-                    || (a == 198 && b == 51 && c == 100)
-                    || (a == 203 && b == 0 && c == 113)
-                    || a >= 224;
+            return isNonPublicIpv4(bytes);
         }
 
         if (address instanceof Inet6Address && bytes.length == 16) {
             int first = bytes[0] & 0xff;
+            boolean ipv4Mapped = true;
+            for (int index = 0; index < 10; index++) {
+                ipv4Mapped &= bytes[index] == 0;
+            }
+            ipv4Mapped &= (bytes[10] & 0xff) == 0xff && (bytes[11] & 0xff) == 0xff;
+            if (ipv4Mapped) {
+                return isNonPublicIpv4(Arrays.copyOfRange(bytes, 12, 16));
+            }
+
             return (first & 0xfe) == 0xfc
                     || first == 0xff
                     || (first == 0xfe && (bytes[1] & 0xc0) == 0x80)
@@ -150,5 +147,20 @@ public class SupplierInventoryEndpointPolicy {
         }
 
         return false;
+    }
+
+    private boolean isNonPublicIpv4(byte[] bytes) {
+        int a = bytes[0] & 0xff;
+        int b = bytes[1] & 0xff;
+        int c = bytes[2] & 0xff;
+
+        return a == 0
+                || (a == 100 && b >= 64 && b <= 127)
+                || (a == 192 && b == 0)
+                || (a == 192 && b == 88 && c == 99)
+                || (a == 198 && (b == 18 || b == 19))
+                || (a == 198 && b == 51 && c == 100)
+                || (a == 203 && b == 0 && c == 113)
+                || a >= 224;
     }
 }
