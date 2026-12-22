@@ -12,6 +12,11 @@ public class SupplierResponse {
     private Long id;
     private String externalCode;
     private String name;
+    private String phoneNumber;
+    private String physicalAddress;
+    private String governorate;
+    private String area;
+    private String notes;
     private String apiBaseUrl;
     private SupplierStatus status;
     private Boolean fulfillmentEnabled;

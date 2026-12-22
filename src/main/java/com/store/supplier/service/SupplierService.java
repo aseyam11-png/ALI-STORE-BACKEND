@@ -40,6 +40,11 @@ public class SupplierService {
         Supplier supplier = Supplier.builder()
                 .externalCode(code)
                 .name(request.getName().trim())
+                .phoneNumber(normalizeOptional(request.getPhoneNumber()))
+                .physicalAddress(normalizeOptional(request.getPhysicalAddress()))
+                .governorate(normalizeOptional(request.getGovernorate()))
+                .area(normalizeOptional(request.getArea()))
+                .notes(normalizeOptional(request.getNotes()))
                 .apiBaseUrl(normalizeUrl(request.getApiBaseUrl()))
                 .fulfillmentEnabled(request.getFulfillmentEnabled() != null ? request.getFulfillmentEnabled() : true)
                 .inventorySyncEnabled(request.getInventorySyncEnabled() != null ? request.getInventorySyncEnabled() : true)
@@ -62,6 +67,11 @@ public class SupplierService {
 
         supplier.setExternalCode(code);
         supplier.setName(request.getName().trim());
+        supplier.setPhoneNumber(normalizeOptional(request.getPhoneNumber()));
+        supplier.setPhysicalAddress(normalizeOptional(request.getPhysicalAddress()));
+        supplier.setGovernorate(normalizeOptional(request.getGovernorate()));
+        supplier.setArea(normalizeOptional(request.getArea()));
+        supplier.setNotes(normalizeOptional(request.getNotes()));
         supplier.setApiBaseUrl(normalizeUrl(request.getApiBaseUrl()));
         if (request.getFulfillmentEnabled() != null) {
             supplier.setFulfillmentEnabled(request.getFulfillmentEnabled());
@@ -92,11 +102,20 @@ public class SupplierService {
         return value.trim().replaceAll("/+$", "");
     }
 
+    private String normalizeOptional(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
     private SupplierResponse map(Supplier supplier) {
         return SupplierResponse.builder()
                 .id(supplier.getId())
                 .externalCode(supplier.getExternalCode())
                 .name(supplier.getName())
+                .phoneNumber(supplier.getPhoneNumber())
+                .physicalAddress(supplier.getPhysicalAddress())
+                .governorate(supplier.getGovernorate())
+                .area(supplier.getArea())
+                .notes(supplier.getNotes())
                 .apiBaseUrl(supplier.getApiBaseUrl())
                 .status(supplier.getStatus())
                 .fulfillmentEnabled(supplier.getFulfillmentEnabled())
