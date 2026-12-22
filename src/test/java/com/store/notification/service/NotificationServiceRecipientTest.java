@@ -40,7 +40,7 @@ class NotificationServiceRecipientTest {
 
     @Test
     void sendsNotificationToAnEnabledCustomerAndPersistsTheRecipient() {
-        when(userRepository.findById(42L))
+        when(userRepository.findByIdForUpdate(42L))
                 .thenReturn(Optional.of(user(true, "ROLE_CUSTOMER")));
         when(notificationRepository.save(any(Notification.class))).thenAnswer(invocation -> {
             Notification notification = invocation.getArgument(0);
@@ -63,7 +63,7 @@ class NotificationServiceRecipientTest {
 
     @Test
     void rejectsDisabledCustomerWithoutSaving() {
-        when(userRepository.findById(42L))
+        when(userRepository.findByIdForUpdate(42L))
                 .thenReturn(Optional.of(user(false, "ROLE_CUSTOMER")));
 
         assertThrows(
@@ -75,7 +75,7 @@ class NotificationServiceRecipientTest {
 
     @Test
     void rejectsAdministratorAsNotificationRecipient() {
-        when(userRepository.findById(42L))
+        when(userRepository.findByIdForUpdate(42L))
                 .thenReturn(Optional.of(user(true, "ROLE_ADMIN")));
 
         assertThrows(
@@ -87,7 +87,7 @@ class NotificationServiceRecipientTest {
 
     @Test
     void rejectsMissingRecipientWithoutSaving() {
-        when(userRepository.findById(42L)).thenReturn(Optional.empty());
+        when(userRepository.findByIdForUpdate(42L)).thenReturn(Optional.empty());
 
         assertThrows(
                 ResourceNotFoundException.class,
