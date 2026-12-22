@@ -151,8 +151,15 @@ public class SupplierInventoryEndpointPolicy {
             boolean documentation = first == 0x20 && second == 0x01
                     && third == 0x0d && (bytes[3] & 0xff) == 0xb8;
             boolean sixToFour = first == 0x20 && second == 0x02;
+            boolean ipv6Documentation = first == 0x3f
+                    && second == 0xff && (third & 0xf0) == 0x00;
+            boolean segmentRouting = first == 0x5f && second == 0x00;
 
-            return specialPurpose2001 || documentation || sixToFour;
+            return specialPurpose2001
+                    || documentation
+                    || sixToFour
+                    || ipv6Documentation
+                    || segmentRouting;
         }
 
         return false;
