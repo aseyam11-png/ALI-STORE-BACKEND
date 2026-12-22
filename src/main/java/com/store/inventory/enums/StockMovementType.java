@@ -2,6 +2,7 @@ package com.store.inventory.enums;
 
 public enum StockMovementType {
     OPENING_BALANCE,
+    LEGACY_UNVERIFIED_OPENING_BALANCE,
     GOODS_RECEIVED,
     SALE,
     SALE_REVERSAL,
