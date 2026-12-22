@@ -8,6 +8,7 @@ import com.store.coupon.entity.Coupon;
 import com.store.coupon.repository.CouponRepository;
 import com.store.inventory.entity.Inventory;
 import com.store.inventory.repository.InventoryRepository;
+import com.store.inventory.repository.StockMovementRepository;
 import com.store.product.entity.Product;
 import com.store.product.enums.ProductStatus;
 import com.store.product.repository.ProductRepository;
@@ -107,9 +108,23 @@ class PostgresConcurrencyIT {
     @Autowired private ProductRepository productRepository;
     @Autowired private SupplierRepository supplierRepository;
     @Autowired private InventoryRepository inventoryRepository;
+    @Autowired private StockMovementRepository stockMovementRepository;
     @Autowired private CouponRepository couponRepository;
     @Autowired private OrderRepository orderRepository;
     @Autowired private OrderService orderService;
+
+    private Role adminRole() {
+        return roleRepository.findByName("ROLE_ADMIN")
+                .orElseGet(() -> roleRepository.save(Role.builder()
+                        .name("ROLE_ADMIN").description("Administrator role").build()));
+    }
+
+    private User createAdmin(String email) {
+        return userRepository.save(User.builder()
+                .firstName("Test").lastName("Admin").email(email)
+                .password(passwordEncoder.encode("Password123")).phoneNumber("0")
+                .isEnabled(true).role(adminRole()).build());
+    }
 
     private Role userRole() {
         return roleRepository.findByName("ROLE_USER")
@@ -394,5 +409,68 @@ class PostgresConcurrencyIT {
 
         Assertions.assertEquals(1, successCount,
                 "exactly one of two truly concurrent payment requests for the same order against real PostgreSQL must succeed - proves the reservation + unique-constraint pairing at the DB level only");
+    }
+
+    @Test
+    void purchaseReceipt_concurrentRetryWithSameIdempotencyKey_increasesStockOnce() throws Exception {
+        User admin = createAdmin("purchase-receipt-race-pg@example.com");
+        String token = tokenFor(admin);
+        Product product = productWithStock("PURCHASE-RECEIPT-RACE-PG", 6);
+        Long supplierId = product.getSupplier().getId();
+
+        String purchaseBody = objectMapper.writeValueAsString(Map.of(
+                "supplierId", supplierId,
+                "purchaseDate", "2026-12-22",
+                "currency", "USD",
+                "supplierInvoiceNumber", "PG-RACE-INV-001",
+                "items", List.of(Map.of(
+                        "productId", product.getId(),
+                        "quantity", 4,
+                        "unitCost", new BigDecimal("8.50")))));
+
+        String purchaseResponse = mockMvc.perform(post("/api/v1/admin/purchases")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", "pg-purchase-create-race-001")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(purchaseBody))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+
+        long purchaseId = objectMapper.readTree(purchaseResponse).path("data").path("id").asLong();
+        long purchaseItemId = objectMapper.readTree(purchaseResponse).path("data").path("items").get(0).path("id").asLong();
+        String receiptBody = objectMapper.writeValueAsString(Map.of(
+                "note", "Concurrent receipt retry",
+                "items", List.of(Map.of("purchaseItemId", purchaseItemId, "quantity", 4))));
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        Callable<String> receiptCall = () ->
+                mockMvc.perform(post("/api/v1/admin/purchases/" + purchaseId + "/receipts")
+                                .header("Authorization", "Bearer " + token)
+                                .header("Idempotency-Key", "pg-receipt-race-001")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(receiptBody))
+                        .andReturn().getResponse().getContentAsString();
+
+        List<Future<String>> futures = executor.invokeAll(List.of(receiptCall, receiptCall));
+        executor.shutdown();
+
+        List<String> responses = futures.stream().map(future -> {
+            try {
+                return future.get();
+            } catch (Exception ex) {
+                throw new RuntimeException(ex);
+            }
+        }).toList();
+
+        long firstReceiptId = objectMapper.readTree(responses.get(0)).path("data").path("id").asLong();
+        long secondReceiptId = objectMapper.readTree(responses.get(1)).path("data").path("id").asLong();
+        Assertions.assertTrue(firstReceiptId > 0);
+        Assertions.assertEquals(firstReceiptId, secondReceiptId,
+                "same purchase + idempotency key must return the same durable receipt");
+        Assertions.assertEquals(10,
+                inventoryRepository.findByProductId(product.getId()).orElseThrow().getQuantity(),
+                "concurrent receipt retries must increase on-hand stock only once");
+        Assertions.assertEquals(1, stockMovementRepository.countByProductId(product.getId()),
+                "one physical receipt line must create exactly one stock movement");
     }
 }

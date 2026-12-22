@@ -6,16 +6,21 @@ import com.store.inventory.dto.InventoryResponse;
 import com.store.inventory.dto.UpdateStockRequest;
 import com.store.inventory.entity.Inventory;
 import com.store.inventory.entity.InventoryReservation;
+import com.store.inventory.entity.StockMovement;
 import com.store.inventory.enums.InventoryReservationStatus;
-import com.store.inventory.repository.InventoryReservationRepository;
 import com.store.inventory.enums.InventorySource;
 import com.store.inventory.enums.PublicAvailability;
+import com.store.inventory.enums.StockMovementType;
 import com.store.inventory.repository.InventoryRepository;
+import com.store.inventory.repository.InventoryReservationRepository;
+import com.store.inventory.repository.StockMovementRepository;
 import com.store.product.entity.Product;
 import com.store.order.entity.OrderItem;
 import lombok.RequiredArgsConstructor;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,6 +28,7 @@ import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -35,6 +41,7 @@ public class InventoryService {
 
     private final InventoryRepository inventoryRepository;
     private final InventoryReservationRepository reservationRepository;
+    private final StockMovementRepository stockMovementRepository;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -164,6 +171,15 @@ public class InventoryService {
         inventory.setQuantity(inventory.getQuantity() - quantity);
         refreshDiscrepancy(inventory);
         inventoryRepository.save(inventory);
+
+        OrderItem orderItem = reservation.getOrderItem();
+        Long orderId = orderItem.getOrder() == null ? null : orderItem.getOrder().getId();
+        appendMovement(
+                inventory.getProduct(), StockMovementType.SALE, -quantity, inventory.getQuantity(),
+                "ORDER", orderId, orderItemId, null,
+                "Stock committed for order line " + orderItemId,
+                "order-item-sale:" + orderItemId, currentActor());
+
         reservation.setStatus(InventoryReservationStatus.COMMITTED);
         reservationRepository.save(reservation);
     }
@@ -182,7 +198,7 @@ public class InventoryService {
         Inventory inventory = inventoryRepository.findByProductIdForUpdate(productId)
                 .orElseThrow(() -> new ResourceNotFoundException("Inventory not found for product id: " + productId));
         if (inventory.getReservedQuantity() < quantity) {
-            throw new BusinessException("Owned reserved stock is inconsistent for order line " + orderItemId);
+            throw new BusinessException("Owned inventory reservation is inconsistent for order line " + orderItemId);
         }
 
         inventory.setReservedQuantity(inventory.getReservedQuantity() - quantity);
@@ -201,6 +217,34 @@ public class InventoryService {
                 || !Objects.equals(orderItem.getQuantity(), reservation.getQuantity())) {
             throw new BusinessException("Inventory reservation ownership does not match order line " + orderItemId);
         }
+    }
+
+    @Transactional
+    public void receivePurchaseReceiptStock(
+            Long productId, int quantity, Long receiptId, Long receiptItemId, String actor) {
+        if (quantity < 1) throw new BusinessException("Received quantity must be at least 1");
+        Inventory inventory = inventoryRepository.findByProductIdForUpdate(productId)
+                .orElseThrow(() -> new ResourceNotFoundException("Inventory not found for product id: " + productId));
+
+        int nextQuantity;
+        try {
+            nextQuantity = Math.addExact(inventory.getQuantity(), quantity);
+        } catch (ArithmeticException ex) {
+            throw new BusinessException("Received quantity exceeds the supported inventory range");
+        }
+
+        inventory.setQuantity(nextQuantity);
+        inventory.setSource(InventorySource.MANUAL);
+        inventory.setLastSyncedAt(LocalDateTime.now());
+        inventory.setSupplierReportedQuantity(null);
+        inventory.setInventoryDiscrepancy(false);
+        inventoryRepository.save(inventory);
+
+        appendMovement(
+                inventory.getProduct(), StockMovementType.GOODS_RECEIVED, quantity, nextQuantity,
+                "PURCHASE_RECEIPT", receiptId, receiptItemId, receiptItemId,
+                "Goods received against purchase receipt #" + receiptId,
+                "purchase-receipt-item:" + receiptItemId, actor);
     }
 
     @Transactional
@@ -223,12 +267,22 @@ public class InventoryService {
             throw new BusinessException("Supplier quantity cannot be lower than currently reserved stock");
         }
 
+        int delta = quantity - inventory.getQuantity();
         inventory.setQuantity(quantity);
         inventory.setSource(InventorySource.SUPPLIER_SYNC);
         inventory.setLastSyncedAt(effectiveSyncTime);
         inventory.setSupplierReportedQuantity(quantity);
         refreshDiscrepancy(inventory);
-        return mapToResponse(inventoryRepository.save(inventory));
+        Inventory saved = inventoryRepository.save(inventory);
+
+        if (delta != 0) {
+            appendMovement(
+                    inventory.getProduct(), StockMovementType.SUPPLIER_SYNC_ADJUSTMENT, delta, quantity,
+                    "SUPPLIER_SNAPSHOT", null, null, null,
+                    "Supplier inventory snapshot applied at " + effectiveSyncTime,
+                    "supplier-snapshot:" + productId + ":" + effectiveSyncTime, "SYSTEM");
+        }
+        return mapToResponse(saved);
     }
 
     @Transactional
@@ -240,6 +294,7 @@ public class InventoryService {
             throw new BusinessException("Quantity cannot be lower than currently reserved stock");
         }
 
+        int delta = request.getQuantity() - inventory.getQuantity();
         inventory.setQuantity(request.getQuantity());
         inventory.setSource(InventorySource.MANUAL);
         inventory.setLastSyncedAt(LocalDateTime.now());
@@ -247,7 +302,54 @@ public class InventoryService {
         inventory.setInventoryDiscrepancy(false);
 
         if (request.getLowStockThreshold() != null) inventory.setLowStockThreshold(request.getLowStockThreshold());
-        return mapToResponse(inventoryRepository.save(inventory));
+        Inventory saved = inventoryRepository.save(inventory);
+
+        if (delta != 0) {
+            String reason = request.getReason() == null || request.getReason().isBlank()
+                    ? "Manual stock balance adjustment submitted through the legacy Admin stock endpoint"
+                    : request.getReason().trim();
+            if (reason.length() > 500) throw new BusinessException("Stock adjustment reason must not exceed 500 characters");
+            appendMovement(
+                    inventory.getProduct(), StockMovementType.MANUAL_ADJUSTMENT, delta, request.getQuantity(),
+                    "ADMIN_STOCK_ADJUSTMENT", null, null, null, reason,
+                    "manual-stock-adjustment:" + productId + ":" + UUID.randomUUID(), currentActor());
+        }
+        return mapToResponse(saved);
+    }
+
+    private void appendMovement(
+            Product product,
+            StockMovementType movementType,
+            int quantityDelta,
+            int resultingBalance,
+            String sourceType,
+            Long sourceId,
+            Long sourceLineId,
+            Long purchaseReceiptItemId,
+            String reason,
+            String idempotencyKey,
+            String performedBy) {
+        if (quantityDelta == 0) return;
+        stockMovementRepository.saveAndFlush(StockMovement.builder()
+                .product(product)
+                .movementType(movementType)
+                .quantityDelta(quantityDelta)
+                .resultingBalance(resultingBalance)
+                .sourceType(sourceType)
+                .sourceId(sourceId)
+                .sourceLineId(sourceLineId)
+                .purchaseReceiptItemId(purchaseReceiptItemId)
+                .idempotencyKey(idempotencyKey)
+                .reason(reason)
+                .performedBy(performedBy == null || performedBy.isBlank() ? "SYSTEM" : performedBy)
+                .build());
+    }
+
+    private String currentActor() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()
+                || "anonymousUser".equals(authentication.getPrincipal())) return "SYSTEM";
+        return authentication.getName();
     }
 
     private boolean isKnown(Inventory inventory) {

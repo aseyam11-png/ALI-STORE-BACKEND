@@ -3,6 +3,7 @@ package com.store.inventory.service;
 import com.store.common.exception.BusinessException;
 import com.store.inventory.repository.InventoryRepository;
 import com.store.inventory.repository.InventoryReservationRepository;
+import com.store.inventory.repository.StockMovementRepository;
 import com.store.order.entity.OrderItem;
 import com.store.product.entity.Product;
 import jakarta.persistence.EntityManager;
@@ -19,6 +20,7 @@ class InventoryServiceReservationTest {
 
     private InventoryRepository inventoryRepository;
     private InventoryReservationRepository reservationRepository;
+    private StockMovementRepository stockMovementRepository;
     private EntityManager entityManager;
     private InventoryService inventoryService;
 
@@ -26,8 +28,9 @@ class InventoryServiceReservationTest {
     void setUp() {
         inventoryRepository = mock(InventoryRepository.class);
         reservationRepository = mock(InventoryReservationRepository.class);
+        stockMovementRepository = mock(StockMovementRepository.class);
         entityManager = mock(EntityManager.class);
-        inventoryService = new InventoryService(inventoryRepository, reservationRepository);
+        inventoryService = new InventoryService(inventoryRepository, reservationRepository, stockMovementRepository);
         ReflectionTestUtils.setField(inventoryService, "entityManager", entityManager);
     }
 
@@ -42,7 +45,7 @@ class InventoryServiceReservationTest {
 
         assertThrows(BusinessException.class,
                 () -> inventoryService.reserveStock(88L, 2, orderItemId));
-        verifyNoInteractions(inventoryRepository, reservationRepository);
+        verifyNoInteractions(inventoryRepository, reservationRepository, stockMovementRepository);
     }
 
     @Test
@@ -56,6 +59,6 @@ class InventoryServiceReservationTest {
 
         assertThrows(BusinessException.class,
                 () -> inventoryService.reserveStock(77L, 3, orderItemId));
-        verifyNoInteractions(inventoryRepository, reservationRepository);
+        verifyNoInteractions(inventoryRepository, reservationRepository, stockMovementRepository);
     }
 }
