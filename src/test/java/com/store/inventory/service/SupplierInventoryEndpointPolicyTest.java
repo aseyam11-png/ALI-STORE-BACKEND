@@ -125,6 +125,23 @@ class SupplierInventoryEndpointPolicyTest {
     }
 
     @Test
+    void rejectsGloballyAddressedButNonGloballyReachableIpv6Ranges() {
+        SupplierInventoryEndpointPolicy documentationPolicy = new SupplierInventoryEndpointPolicy(
+                resolverFor("3fff::1"),
+                "api.partner.example");
+        SupplierInventoryEndpointPolicy segmentRoutingPolicy = new SupplierInventoryEndpointPolicy(
+                resolverFor("5f00::1"),
+                "api.partner.example");
+
+        assertThrows(
+                BusinessException.class,
+                () -> documentationPolicy.validateBaseUrl("https://api.partner.example"));
+        assertThrows(
+                BusinessException.class,
+                () -> segmentRoutingPolicy.validateBaseUrl("https://api.partner.example"));
+    }
+
+    @Test
     void rejectsNat64AndSixToFourIpv6Destinations() {
         SupplierInventoryEndpointPolicy nat64Policy = new SupplierInventoryEndpointPolicy(
                 resolverFor("64:ff9b::a00:1"),
