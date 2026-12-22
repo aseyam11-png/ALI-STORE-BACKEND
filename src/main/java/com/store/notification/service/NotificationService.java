@@ -38,7 +38,7 @@ public class NotificationService {
 
     @Transactional
     public NotificationResponse sendNotification(SendNotificationRequest request) {
-        User recipient = userRepository.findById(request.getUserId())
+        User recipient = userRepository.findByIdForUpdate(request.getUserId())
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Customer not found with id: " + request.getUserId()));
 
