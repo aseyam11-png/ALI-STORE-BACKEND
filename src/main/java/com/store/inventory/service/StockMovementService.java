@@ -9,6 +9,7 @@ import com.store.inventory.repository.StockMovementRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -21,11 +22,13 @@ public class StockMovementService {
 
     @Transactional(readOnly = true)
     public PageResponse<StockMovementResponse> getProductMovements(Long productId, Pageable pageable) {
-        if (!inventoryRepository.findByProductId(productId).isPresent()) {
+        if (inventoryRepository.findByProductId(productId).isEmpty()) {
             throw new ResourceNotFoundException("Inventory not found for product id: " + productId);
         }
+        Pageable bounded = PageRequest.of(
+                pageable.getPageNumber(), Math.min(pageable.getPageSize(), 100), pageable.getSort());
         Page<StockMovementResponse> page = movementRepository
-                .findByProductIdOrderByCreatedAtDescIdDesc(productId, pageable)
+                .findByProductIdOrderByCreatedAtDescIdDesc(productId, bounded)
                 .map(this::map);
         return PageResponse.of(page.getContent(), page.getNumber(), page.getSize(),
                 page.getTotalElements(), page.getTotalPages(), page.isLast());

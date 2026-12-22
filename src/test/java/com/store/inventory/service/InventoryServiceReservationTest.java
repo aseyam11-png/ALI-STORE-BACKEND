@@ -59,6 +59,6 @@ class InventoryServiceReservationTest {
 
         assertThrows(BusinessException.class,
                 () -> inventoryService.reserveStock(77L, 3, orderItemId));
-        verifyNoInteractions(inventoryRepository, reservationRepository);
+        verifyNoInteractions(inventoryRepository, reservationRepository, stockMovementRepository);
     }
 }

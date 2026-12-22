@@ -47,10 +47,6 @@ public class PurchaseService {
         Supplier supplier = supplierRepository.findByIdForUpdate(request.getSupplierId())
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Supplier not found with id: " + request.getSupplierId()));
-        if (supplier.getStatus() != SupplierStatus.ACTIVE) {
-            throw new BusinessException("An inactive supplier cannot be used for a new purchase");
-        }
-
         String currency = request.getCurrency().trim().toUpperCase(Locale.ROOT);
         if (!currency.matches("[A-Z]{3}")) {
             throw new BusinessException("Purchase currency must be a three-letter code");
@@ -65,6 +61,9 @@ public class PurchaseService {
                 throw new ConflictException("Idempotency-Key was already used with a different purchase payload");
             }
             return mapPurchase(existing);
+        }
+        if (supplier.getStatus() != SupplierStatus.ACTIVE) {
+            throw new BusinessException("An inactive supplier cannot be used for a new purchase");
         }
 
         Set<Long> requestedProductIds = new HashSet<>();
@@ -105,7 +104,9 @@ public class PurchaseService {
 
     @Transactional(readOnly = true)
     public PageResponse<PurchaseResponse> getPurchases(Pageable pageable) {
-        Page<PurchaseResponse> page = purchaseRepository.findAllByOrderByPurchaseDateDescIdDesc(pageable)
+        Pageable bounded = org.springframework.data.domain.PageRequest.of(
+                pageable.getPageNumber(), Math.min(pageable.getPageSize(), 100), pageable.getSort());
+        Page<PurchaseResponse> page = purchaseRepository.findAllByOrderByPurchaseDateDescIdDesc(bounded)
                 .map(this::mapPurchase);
         return PageResponse.of(page.getContent(), page.getNumber(), page.getSize(),
                 page.getTotalElements(), page.getTotalPages(), page.isLast());
@@ -166,6 +167,10 @@ public class PurchaseService {
             }
             acceptedLines.add(Map.entry(purchaseItem, line.getQuantity()));
         }
+
+        // Acquire inventory row locks in a stable product order. This avoids
+        // opposite-order multi-product receipts deadlocking each other.
+        acceptedLines.sort(Comparator.comparing(line -> line.getKey().getProduct().getId()));
 
         String actor = currentActor();
         PurchaseReceipt receipt = PurchaseReceipt.builder()
@@ -283,30 +288,37 @@ public class PurchaseService {
     }
 
     private String hashPurchaseRequest(PurchaseCreateRequest request, String currency) {
-        StringBuilder canonical = new StringBuilder()
-                .append(request.getSupplierId()).append('|')
-                .append(request.getPurchaseDate()).append('|')
-                .append(currency).append('|')
-                .append(normalizeOptional(request.getSupplierInvoiceNumber())).append('|')
-                .append(normalizeOptional(request.getNotes()));
+        StringBuilder canonical = new StringBuilder();
+        appendHashField(canonical, String.valueOf(request.getSupplierId()));
+        appendHashField(canonical, String.valueOf(request.getPurchaseDate()));
+        appendHashField(canonical, currency);
+        appendHashField(canonical, normalizeOptional(request.getSupplierInvoiceNumber()));
+        appendHashField(canonical, normalizeOptional(request.getNotes()));
         request.getItems().stream()
                 .sorted(Comparator.comparing(PurchaseLineRequest::getProductId))
-                .forEach(item -> canonical.append('|')
-                        .append(item.getProductId()).append(':')
-                        .append(item.getQuantity()).append(':')
-                        .append(item.getUnitCost().stripTrailingZeros().toPlainString()));
+                .forEach(item -> {
+                    appendHashField(canonical, String.valueOf(item.getProductId()));
+                    appendHashField(canonical, String.valueOf(item.getQuantity()));
+                    appendHashField(canonical, item.getUnitCost().stripTrailingZeros().toPlainString());
+                });
         return sha256(canonical.toString());
     }
 
     private String hashReceiptRequest(PurchaseReceiptRequest request) {
-        StringBuilder canonical = new StringBuilder(normalizeOptional(request.getNote()) == null
-                ? "" : normalizeOptional(request.getNote()));
+        StringBuilder canonical = new StringBuilder();
+        appendHashField(canonical, normalizeOptional(request.getNote()));
         request.getItems().stream()
                 .sorted(Comparator.comparing(PurchaseReceiptLineRequest::getPurchaseItemId))
-                .forEach(item -> canonical.append('|')
-                        .append(item.getPurchaseItemId()).append(':')
-                        .append(item.getQuantity()));
+                .forEach(item -> {
+                    appendHashField(canonical, String.valueOf(item.getPurchaseItemId()));
+                    appendHashField(canonical, String.valueOf(item.getQuantity()));
+                });
         return sha256(canonical.toString());
+    }
+
+    private void appendHashField(StringBuilder canonical, String value) {
+        String normalized = value == null ? "" : value;
+        canonical.append(normalized.length()).append(':').append(normalized).append(';');
     }
 
     private String sha256(String value) {
