@@ -80,7 +80,7 @@ CREATE TABLE stock_movements (
     id BIGSERIAL PRIMARY KEY,
     product_id BIGINT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
     movement_type VARCHAR(40) NOT NULL CHECK (movement_type IN (
-        'LEGACY_UNVERIFIED_OPENING_BALANCE', 'GOODS_RECEIVED', 'SALE', 'SALE_REVERSAL',
+        'OPENING_BALANCE', 'LEGACY_UNVERIFIED_OPENING_BALANCE', 'GOODS_RECEIVED', 'SALE', 'SALE_REVERSAL',
         'CUSTOMER_RETURN', 'DAMAGE_WRITE_OFF', 'MANUAL_ADJUSTMENT',
         'SUPPLIER_SYNC_ADJUSTMENT'
     )),
@@ -111,7 +111,7 @@ INSERT INTO stock_movements (
     reason, performed_by, created_at, updated_at
 )
 SELECT
-    i.product_id, 'OPENING_BALANCE', i.quantity, i.quantity,
+    i.product_id, 'LEGACY_UNVERIFIED_OPENING_BALANCE', i.quantity, i.quantity,
     'LEGACY_INVENTORY_UNVERIFIED', i.id, i.id,
     'legacy-inventory-opening:' || i.id::TEXT,
     'Legacy aggregate balance carried forward for visibility only; physical ownership and receipt are unverified. Reconcile by physical stock count before treating it as store-owned stock.',
