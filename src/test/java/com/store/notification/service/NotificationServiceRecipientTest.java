@@ -53,7 +53,7 @@ class NotificationServiceRecipientTest {
 
         ArgumentCaptor<Notification> saved = ArgumentCaptor.forClass(Notification.class);
         verify(notificationRepository).save(saved.capture());
-        verify(userRepository).findById(42L);
+        verify(userRepository).findByIdForUpdate(42L);
         assertEquals(42L, saved.getValue().getUserId());
         assertEquals(7L, response.getId());
         assertEquals(42L, response.getUserId());
