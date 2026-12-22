@@ -89,6 +89,8 @@ app:
   inventory-sync:
     enabled: ${INVENTORY_SYNC_ENABLED:false}
     api-path: ${SUPPLIER_INVENTORY_API_PATH:/v1/inventory}
+    allowed-hosts: ${SUPPLIER_INVENTORY_ALLOWED_HOSTS:}
+    max-response-bytes: ${INVENTORY_SYNC_MAX_RESPONSE_BYTES:10485760}
     api-token: ${SUPPLIER_API_TOKEN:}
     poll-ms: ${INVENTORY_SYNC_POLL_MS:300000}
     stale-after-ms: ${INVENTORY_STALE_AFTER_MS:1800000}
