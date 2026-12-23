@@ -403,4 +403,5 @@ class PostgresConcurrencyIT {
                 "the original cash-on-delivery collection record must remain unchanged");
         Assertions.assertEquals(1, totalPaymentRows,
                 "rejected electronic payment requests must not create additional payment records");
-    }}
+    }
+}
