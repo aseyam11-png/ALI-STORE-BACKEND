@@ -25,6 +25,7 @@ import com.store.order.entity.OrderItem;
 import com.store.order.entity.OrderStatus;
 import com.store.order.repository.OrderRepository;
 import com.store.payment.entity.Payment;
+import com.store.payment.entity.PaymentCollectionStatus;
 import com.store.payment.entity.PaymentMethod;
 import com.store.payment.entity.PaymentStatus;
 import com.store.payment.repository.PaymentRepository;
@@ -34,6 +35,7 @@ import com.store.user.repository.UserRepository;
 import com.store.shipping.entity.Shipment;
 import com.store.shipping.repository.ShipmentRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -75,6 +77,9 @@ public class OrderService {
     private final ShipmentRepository shipmentRepository;
     private final FulfillmentService fulfillmentService;
     private final RefundService refundService;
+
+    @Value("${app.orders.reservation-ttl-minutes:1440}")
+    private long reservationTtlMinutes;
 
     @Transactional
     public OrderResponse createOrder(String email, OrderRequest request, String idempotencyKey) {
@@ -141,7 +146,7 @@ public class OrderService {
                 .shippingAddress(request.getShippingAddress().trim())
                 .idempotencyKey(normalizedKey)
                 .currency(orderCurrency.trim().toUpperCase(java.util.Locale.ROOT))
-                .reservationExpiresAt(LocalDateTime.now().plusMinutes(30))
+                .reservationExpiresAt(LocalDateTime.now().plusMinutes(reservationTtlMinutes))
                 .totalAmount(totalAmount)
                 .couponCode(couponCode)
                 .discountAmount(discountAmount)
@@ -180,6 +185,19 @@ public class OrderService {
         for (OrderItem item : savedOrder.getItems()) {
             inventoryService.reserveStock(item.getProduct().getId(), item.getQuantity(), item.getId());
         }
+
+        // Record cash-on-delivery as the expected collection method atomically with
+        // the order. This does not charge the customer or start fulfillment; the
+        // order remains PENDING until an administrator confirms it after WhatsApp.
+        paymentRepository.save(Payment.builder()
+                .orderId(savedOrder.getId())
+                .amount(savedOrder.getTotalAmount())
+                .method(PaymentMethod.CASH_ON_DELIVERY)
+                .status(PaymentStatus.PENDING)
+                .idempotencyKey("order-" + savedOrder.getId())
+                .collectionStatus(PaymentCollectionStatus.PENDING)
+                .build());
+
         cartItemRepository.deleteAll(cartItems);
         return mapToResponse(savedOrder);
     }
