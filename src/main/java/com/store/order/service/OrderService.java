@@ -35,7 +35,6 @@ import com.store.user.repository.UserRepository;
 import com.store.shipping.entity.Shipment;
 import com.store.shipping.repository.ShipmentRepository;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -77,9 +76,6 @@ public class OrderService {
     private final ShipmentRepository shipmentRepository;
     private final FulfillmentService fulfillmentService;
     private final RefundService refundService;
-
-    @Value("${app.orders.reservation-ttl-minutes:1440}")
-    private long reservationTtlMinutes;
 
     @Transactional
     public OrderResponse createOrder(String email, OrderRequest request, String idempotencyKey) {
@@ -146,7 +142,7 @@ public class OrderService {
                 .shippingAddress(request.getShippingAddress().trim())
                 .idempotencyKey(normalizedKey)
                 .currency(orderCurrency.trim().toUpperCase(java.util.Locale.ROOT))
-                .reservationExpiresAt(LocalDateTime.now().plusMinutes(reservationTtlMinutes))
+                .reservationExpiresAt(LocalDateTime.now().plusMinutes(30))
                 .totalAmount(totalAmount)
                 .couponCode(couponCode)
                 .discountAmount(discountAmount)
