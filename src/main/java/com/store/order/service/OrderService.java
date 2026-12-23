@@ -25,6 +25,7 @@ import com.store.order.entity.OrderItem;
 import com.store.order.entity.OrderStatus;
 import com.store.order.repository.OrderRepository;
 import com.store.payment.entity.Payment;
+import com.store.payment.entity.PaymentCollectionStatus;
 import com.store.payment.entity.PaymentMethod;
 import com.store.payment.entity.PaymentStatus;
 import com.store.payment.repository.PaymentRepository;
@@ -180,6 +181,19 @@ public class OrderService {
         for (OrderItem item : savedOrder.getItems()) {
             inventoryService.reserveStock(item.getProduct().getId(), item.getQuantity(), item.getId());
         }
+
+        // Record cash-on-delivery as the expected collection method atomically with
+        // the order. This does not charge the customer or start fulfillment; the
+        // order remains PENDING until an administrator confirms it after WhatsApp.
+        paymentRepository.save(Payment.builder()
+                .orderId(savedOrder.getId())
+                .amount(savedOrder.getTotalAmount())
+                .method(PaymentMethod.CASH_ON_DELIVERY)
+                .status(PaymentStatus.PENDING)
+                .idempotencyKey("order-" + savedOrder.getId())
+                .collectionStatus(PaymentCollectionStatus.PENDING)
+                .build());
+
         cartItemRepository.deleteAll(cartItems);
         return mapToResponse(savedOrder);
     }

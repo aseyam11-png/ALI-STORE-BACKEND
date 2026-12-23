@@ -9,6 +9,10 @@ import com.store.inventory.enums.InventorySource;
 import com.store.inventory.repository.InventoryRepository;
 import com.store.order.entity.Order;
 import com.store.order.repository.OrderRepository;
+import com.store.payment.entity.Payment;
+import com.store.payment.entity.PaymentMethod;
+import com.store.payment.entity.PaymentStatus;
+import com.store.payment.repository.PaymentRepository;
 import com.store.product.entity.Product;
 import com.store.product.enums.ProductStatus;
 import com.store.product.repository.ProductRepository;
@@ -57,6 +61,7 @@ class OrderIdempotencyTest {
     @Autowired private SupplierRepository supplierRepository;
     @Autowired private InventoryRepository inventoryRepository;
     @Autowired private OrderRepository orderRepository;
+    @Autowired private PaymentRepository paymentRepository;
 
     private Role userRole;
     private Category category;
@@ -149,6 +154,10 @@ class OrderIdempotencyTest {
 
         long firstOrderId = objectMapper.readTree(firstResponse).path("data").path("id").asLong();
 
+        Payment codPayment = paymentRepository.findByOrderId(firstOrderId).orElseThrow();
+        Assertions.assertEquals(PaymentMethod.CASH_ON_DELIVERY, codPayment.getMethod());
+        Assertions.assertEquals(PaymentStatus.PENDING, codPayment.getStatus());
+
         String retryResponse = mockMvc.perform(post("/api/v1/orders")
                         .header("Authorization", "Bearer " + token)
                         .header("Idempotency-Key", "checkout-2026-001")
@@ -163,6 +172,8 @@ class OrderIdempotencyTest {
 
         long retryOrderId = objectMapper.readTree(retryResponse).path("data").path("id").asLong();
         Assertions.assertEquals(firstOrderId, retryOrderId);
+        Assertions.assertEquals(codPayment.getId(),
+                paymentRepository.findByOrderId(retryOrderId).orElseThrow().getId());
         Assertions.assertEquals(1, orderRepository.findByUserId(user.getId(), org.springframework.data.domain.Pageable.unpaged()).getTotalElements());
 
         Inventory inventory = inventoryRepository.findByProductId(product.getId()).orElseThrow();

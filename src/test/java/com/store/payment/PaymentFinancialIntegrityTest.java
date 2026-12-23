@@ -73,68 +73,10 @@ class PaymentFinancialIntegrityTest {
     @MockBean private PaymentProvider paymentProvider;
 
     @Test
-    void failedCardPayment_canRetrySameOrderWithoutCreatingAnotherPayment() {
+    void cardPaymentIsRejectedWithoutCreatingPaymentAttempt() {
         User user = user();
         Product product = product("FIN-RETRY", "FIN-RETRY-SUP");
         Order order = order(user, product, new BigDecimal("25.00"));
-
-        PaymentRequest request = new PaymentRequest();
-        request.setOrderId(order.getId());
-        request.setAmount(new BigDecimal("25.00"));
-        request.setMethod(PaymentMethod.CREDIT_CARD);
-
-        when(paymentProvider.charge(
-                eq(order.getId()),
-                eq(new BigDecimal("25.00")),
-                eq(PaymentMethod.CREDIT_CARD),
-                any()))
-                .thenReturn(new PaymentProvider.PaymentResult(false, null, "card declined"))
-                .thenReturn(new PaymentProvider.PaymentResult(true, "TXN-RETRY-1", "approved"));
-
-        var first = paymentService.processPayment(user.getEmail(), request);
-        Assertions.assertEquals(PaymentStatus.FAILED, first.getStatus());
-        Assertions.assertEquals(OrderStatus.PENDING,
-                orderRepository.findById(order.getId()).orElseThrow().getStatus());
-
-        TestTransaction.flagForCommit();
-        TestTransaction.end();
-        TestTransaction.start();
-
-        var second = paymentService.processPayment(user.getEmail(), request);
-        Assertions.assertEquals(PaymentStatus.COMPLETED, second.getStatus());
-        Assertions.assertEquals("TXN-RETRY-1", second.getTransactionId());
-        Assertions.assertEquals(1L,
-                paymentRepository.findAll().stream()
-                        .filter(payment -> payment.getOrderId().equals(order.getId()))
-                        .count());
-        Assertions.assertEquals(OrderStatus.PROCESSING,
-                orderRepository.findById(order.getId()).orElseThrow().getStatus());
-
-        TestTransaction.flagForRollback();
-        TestTransaction.end();
-
-        ArgumentCaptor<String> attemptKeyCaptor =
-                ArgumentCaptor.forClass(String.class);
-        verify(paymentProvider, times(2)).charge(
-                eq(order.getId()),
-                eq(new BigDecimal("25.00")),
-                eq(PaymentMethod.CREDIT_CARD),
-                attemptKeyCaptor.capture());
-
-        Assertions.assertEquals("order-" + order.getId(), attemptKeyCaptor.getAllValues().get(0));
-        Assertions.assertNotEquals(
-                attemptKeyCaptor.getAllValues().get(0),
-                attemptKeyCaptor.getAllValues().get(1));
-    }
-
-    @Test
-    void providerException_persistsReconciliationState() {
-        User user = user();
-        Product product = product("FIN-RECON", "FIN-RECON-SUP");
-        Order order = order(user, product, new BigDecimal("25.00"));
-
-        when(paymentProvider.charge(any(), any(), any(), any()))
-                .thenThrow(new RuntimeException("gateway timeout"));
 
         PaymentRequest request = new PaymentRequest();
         request.setOrderId(order.getId());
@@ -145,10 +87,29 @@ class PaymentFinancialIntegrityTest {
                 ConflictException.class,
                 () -> paymentService.processPayment(user.getEmail(), request));
 
-        Payment payment = paymentRepository.findByOrderId(order.getId()).orElseThrow();
-        Assertions.assertEquals(PaymentStatus.REQUIRES_RECONCILIATION, payment.getStatus());
-        Assertions.assertEquals("order-" + order.getId(), payment.getIdempotencyKey());
-        Assertions.assertTrue(payment.getProviderError().contains("gateway timeout"));
+        Assertions.assertTrue(paymentRepository.findByOrderId(order.getId()).isEmpty());
+        verify(paymentProvider, org.mockito.Mockito.never())
+                .charge(any(), any(), any(), any());
+    }
+
+    @Test
+    void paypalPaymentIsRejectedWithoutCreatingPaymentAttempt() {
+        User user = user();
+        Product product = product("FIN-PAYPAL", "FIN-PAYPAL-SUP");
+        Order order = order(user, product, new BigDecimal("25.00"));
+
+        PaymentRequest request = new PaymentRequest();
+        request.setOrderId(order.getId());
+        request.setAmount(new BigDecimal("25.00"));
+        request.setMethod(PaymentMethod.PAYPAL);
+
+        Assertions.assertThrows(
+                ConflictException.class,
+                () -> paymentService.processPayment(user.getEmail(), request));
+
+        Assertions.assertTrue(paymentRepository.findByOrderId(order.getId()).isEmpty());
+        verify(paymentProvider, org.mockito.Mockito.never())
+                .charge(any(), any(), any(), any());
     }
 
     @Test
