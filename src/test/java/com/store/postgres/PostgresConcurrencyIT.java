@@ -346,14 +346,7 @@ class PostgresConcurrencyIT {
     }
 
     @Test
-    void payment_concurrentReservationForSameOrder_onlyOneSucceeds() throws Exception {
-        // Proves PaymentReservationService's REQUIRES_NEW reservation + payments.order_id's
-        // unique constraint against a REAL database: two truly concurrent processPayment
-        // calls for the SAME order must not both create a payment row. This verifies
-        // DB-level duplicate-reservation protection only - it says nothing about whether a
-        // real payment gateway would be charged twice, since MockPaymentProvider has no
-        // persistent state and does not implement idempotency-key deduplication (see
-        // PaymentProvider#charge's javadoc). That remains NOT VERIFIED / provider-dependent.
+    void payment_concurrentElectronicRequestsForSameOrder_areRejectedWithoutChangingCodRecord() throws Exception {
         User user = createUser("payment-race-pg@example.com");
         Product product = productWithStock("PAYMENT-PG-1", 5);
 
@@ -369,9 +362,15 @@ class PostgresConcurrencyIT {
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         long orderId = objectMapper.readTree(orderResponse).path("data").path("id").asLong();
-        java.math.BigDecimal totalAmount = new java.math.BigDecimal(
-                objectMapper.readTree(orderResponse).path("data").path("totalAmount").asText());
 
+        Integer codRowsBefore = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM payments WHERE order_id = ? AND method = 'CASH_ON_DELIVERY' AND status = 'PENDING'",
+                Integer.class, orderId);
+        Assertions.assertEquals(1, codRowsBefore,
+                "order creation must atomically persist one pending cash-on-delivery collection record");
+
+        BigDecimal totalAmount = new BigDecimal(
+                objectMapper.readTree(orderResponse).path("data").path("totalAmount").asText());
         String paymentBody = objectMapper.writeValueAsString(Map.of(
                 "orderId", orderId, "amount", totalAmount, "method", "CREDIT_CARD"));
 
@@ -384,15 +383,24 @@ class PostgresConcurrencyIT {
         List<Future<Integer>> futures = executor.invokeAll(List.of(payCall, payCall));
         executor.shutdown();
 
-        long successCount = futures.stream().filter(f -> {
+        long rejectedCount = futures.stream().filter(f -> {
             try {
-                return f.get() == 201;
+                return f.get() == 409;
             } catch (Exception e) {
                 throw new RuntimeException(e);
             }
         }).count();
 
-        Assertions.assertEquals(1, successCount,
-                "exactly one of two truly concurrent payment requests for the same order against real PostgreSQL must succeed - proves the reservation + unique-constraint pairing at the DB level only");
-    }
-}
+        Assertions.assertEquals(2, rejectedCount,
+                "concurrent electronic payment requests must both be rejected because ALI STORE does not accept online payments");
+
+        Integer codRowsAfter = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM payments WHERE order_id = ? AND method = 'CASH_ON_DELIVERY' AND status = 'PENDING'",
+                Integer.class, orderId);
+        Integer totalPaymentRows = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM payments WHERE order_id = ?", Integer.class, orderId);
+        Assertions.assertEquals(1, codRowsAfter,
+                "the original cash-on-delivery collection record must remain unchanged");
+        Assertions.assertEquals(1, totalPaymentRows,
+                "rejected electronic payment requests must not create additional payment records");
+    }}
