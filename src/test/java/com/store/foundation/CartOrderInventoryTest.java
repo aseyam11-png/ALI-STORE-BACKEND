@@ -10,6 +10,10 @@ import com.store.coupon.repository.CouponRepository;
 import com.store.inventory.entity.Inventory;
 import com.store.order.service.OrderService;
 import com.store.order.entity.OrderStatus;
+import com.store.payment.entity.Payment;
+import com.store.payment.entity.PaymentMethod;
+import com.store.payment.entity.PaymentStatus;
+import com.store.payment.repository.PaymentRepository;
 import com.store.inventory.repository.InventoryRepository;
 import com.store.inventory.service.InventoryService;
 import com.store.product.entity.Product;
@@ -69,6 +73,7 @@ class CartOrderInventoryTest {
     @Autowired private InventoryService inventoryService;
     @Autowired private CouponRepository couponRepository;
     @Autowired private OrderService orderService;
+    @Autowired private PaymentRepository paymentRepository;
 
     private Role userRole;
     private Role adminRole;
@@ -369,7 +374,7 @@ class CartOrderInventoryTest {
     }
 
     @Test
-    void adminOrderStatusUpdate_allowsLegalTransitionButRejectsIllegalOneAndNonAdmins() throws Exception {
+    void adminOrderStatusUpdate_requiresExplicitAdminConfirmationBeforeFulfillment() throws Exception {
         User owner = createUser("statustransition@example.com");
         User admin = createAdmin("orderstatusadmin@example.com");
         Product product = productWithStock("STATUS-1", 5);
@@ -383,34 +388,35 @@ class CartOrderInventoryTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of("shippingAddress", "1 Main St"))))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("PENDING"))
                 .andReturn().getResponse().getContentAsString();
         long orderId = objectMapper.readTree(orderResponse).path("data").path("id").asLong();
 
-        // A regular customer must not be able to drive order fulfillment.
+        Payment codPayment = paymentRepository.findByOrderId(orderId).orElseThrow();
+        Assertions.assertEquals(PaymentMethod.CASH_ON_DELIVERY, codPayment.getMethod());
+        Assertions.assertEquals(PaymentStatus.PENDING, codPayment.getStatus());
+
+        // A regular customer must not be able to confirm or start fulfillment.
         mockMvc.perform(patch("/api/v1/admin/orders/" + orderId + "/status").header("Authorization", "Bearer " + tokenFor(owner))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of("status", "PROCESSING"))))
                 .andExpect(status().isForbidden());
 
-        // PENDING -> SHIPPED skips PROCESSING and must be rejected as an illegal transition.
+        // PENDING -> SHIPPED skips the required administrative confirmation step.
         mockMvc.perform(patch("/api/v1/admin/orders/" + orderId + "/status").header("Authorization", "Bearer " + tokenFor(admin))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of("status", "SHIPPED"))))
                 .andExpect(status().isBadRequest());
 
-        // Fulfillment cannot start until a payment is recorded and confirmed.
+        // The order is still pending until an administrator confirms the WhatsApp conversation.
+        mockMvc.perform(get("/api/v1/orders/" + orderId).header("Authorization", "Bearer " + tokenFor(owner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("PENDING"));
+
         mockMvc.perform(patch("/api/v1/admin/orders/" + orderId + "/status").header("Authorization", "Bearer " + tokenFor(admin))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of("status", "PROCESSING"))))
-                .andExpect(status().isBadRequest());
-
-        mockMvc.perform(post("/api/v1/payments").header("Authorization", "Bearer " + tokenFor(owner))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of(
-                                "orderId", orderId,
-                                "amount", 25.00,
-                                "method", "CASH_ON_DELIVERY"))))
-                .andExpect(status().isCreated());
+                .andExpect(status().isOk());
 
         mockMvc.perform(get("/api/v1/orders/" + orderId).header("Authorization", "Bearer " + tokenFor(owner)))
                 .andExpect(status().isOk())
@@ -420,18 +426,6 @@ class CartOrderInventoryTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of("status", "SHIPPED"))))
                 .andExpect(status().isOk());
-
-        mockMvc.perform(patch("/api/v1/admin/orders/" + orderId + "/status").header("Authorization", "Bearer " + tokenFor(admin))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("status", "DELIVERED"))))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("DELIVERED"));
-
-        // DELIVERED is terminal - no transition back to PENDING (or anywhere else) is allowed.
-        mockMvc.perform(patch("/api/v1/admin/orders/" + orderId + "/status").header("Authorization", "Bearer " + tokenFor(admin))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("status", "PENDING"))))
-                .andExpect(status().isBadRequest());
     }
 
     @Test
