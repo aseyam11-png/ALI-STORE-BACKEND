@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "publishContainerImages": false,
+  "build": {
+    "env": {
+      "VERCEL_CONTAINER_OCI_LAYOUT": "1"
+    }
+  }
+}
