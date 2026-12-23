@@ -15,11 +15,9 @@ import com.store.payment.entity.Payment;
 import com.store.payment.entity.PaymentCollectionStatus;
 import com.store.payment.entity.PaymentMethod;
 import com.store.payment.entity.PaymentStatus;
-import com.store.payment.provider.PaymentProvider;
 import com.store.payment.repository.PaymentRepository;
 import com.store.user.entity.User;
 import com.store.user.repository.UserRepository;
-import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,11 +29,13 @@ public class PaymentService {
     private final PaymentRepository paymentRepository;
     private final OrderRepository orderRepository;
     private final UserRepository userRepository;
-    private final PaymentProvider paymentProvider;
-    private final PaymentReservationService paymentReservationService;
     private final OrderService orderService;
-    private final EntityManager entityManager;
 
+    /**
+     * ALI STORE does not accept online payments. Checkout records only the
+     * cash-on-delivery collection method; this endpoint remains for compatible
+     * clients and is deliberately fail-closed for cards and PayPal.
+     */
     @Transactional(noRollbackFor = OrderExpiredException.class)
     public PaymentResponse processPayment(String email, PaymentRequest request) {
         User user = userRepository.findByEmail(email)
@@ -49,114 +49,44 @@ public class PaymentService {
             throw new ForbiddenException("This order does not belong to you");
         }
 
+        if (request.getMethod() != PaymentMethod.CASH_ON_DELIVERY) {
+            throw new ConflictException(
+                    "Electronic payments are disabled. Place the order through WhatsApp and pay on delivery.");
+        }
+
         if (orderService.expireIfReservationElapsed(order)) {
             throw new OrderExpiredException("Order reservation has expired");
         }
 
         if (order.getStatus() != OrderStatus.PENDING) {
-            throw new ConflictException("Payment can only be started for a pending order");
-        }
-
-        if (order.getTotalAmount().signum() == 0) {
-            throw new ConflictException("No payment is required for a zero-total order");
+            throw new ConflictException("Cash on delivery can only be recorded for a pending order");
         }
 
         if (order.getTotalAmount().compareTo(request.getAmount()) != 0) {
             throw new BusinessException("Payment amount does not match the order total");
         }
 
-        if (order.getItems().stream().anyMatch(item ->
-                item.getSupplier() == null
-                        || item.getSupplierSku() == null
-                        || item.getSupplierSku().isBlank()
-                        || item.getSupplierUnitCost() == null
-                        || item.getSupplierUnitCost().signum() <= 0)) {
-            throw new BusinessException("Order contains an item without a valid external supplier mapping");
-        }
-
-        String idempotencyKey = "order-" + order.getId();
-
-        Payment existingPayment = paymentRepository.findByOrderId(request.getOrderId())
-                .orElse(null);
-
-        if (existingPayment != null
-                && existingPayment.getStatus() != PaymentStatus.FAILED) {
-            throw new ConflictException(
-                    "This order already has a payment attempt that cannot be retried");
-        }
-
-        if (request.getMethod() == PaymentMethod.CASH_ON_DELIVERY) {
-            Payment codPayment = paymentRepository.save(Payment.builder()
-                    .orderId(request.getOrderId())
-                    .amount(request.getAmount())
-                    .method(PaymentMethod.CASH_ON_DELIVERY)
-                    .status(PaymentStatus.PENDING)
-                    .idempotencyKey(idempotencyKey)
-                    .collectionStatus(PaymentCollectionStatus.PENDING)
-                    .build());
-
-            orderService.updateOrderStatus(order.getId(), OrderStatus.PROCESSING);
-            return mapToResponse(codPayment);
-        }
-
-        Payment reserved = existingPayment == null
-                ? paymentReservationService.reserve(
-                        request.getOrderId(),
-                        request.getAmount(),
-                        request.getMethod(),
-                        idempotencyKey)
-                : paymentReservationService.reopenFailed(
-                        existingPayment.getId(),
-                        request.getAmount(),
-                        request.getMethod());
-
-        String paymentAttemptKey = reserved.getIdempotencyKey();
-
-        PaymentProvider.PaymentResult result;
-        try {
-            result = paymentProvider.charge(
-                    order.getId(), request.getAmount(),
-                    request.getMethod(), paymentAttemptKey);
-        } catch (RuntimeException ex) {
-            paymentReservationService.markRequiresReconciliation(
-                    reserved.getId(), ex.getMessage());
-            throw new ConflictException(
-                    "Payment outcome could not be confirmed; reconciliation is required");
-        }
-
-        if (result.success()) {
-            try {
-                Payment completed = paymentReservationService.markCompleted(
-                        reserved.getId(), result.transactionId());
-
-                // markCompleted commits in REQUIRES_NEW. Clear the outer persistence
-                // context so OrderService cannot observe the stale PENDING Payment
-                // entity that was reserved before the independent commit.
-                entityManager.clear();
-
-                orderService.updateOrderStatus(order.getId(), OrderStatus.PROCESSING);
-
-                return mapToResponse(completed);
-            } catch (RuntimeException ex) {
-                paymentReservationService.markRequiresReconciliation(
-                        reserved.getId(), ex.getMessage());
-                throw new ConflictException(
-                        "Payment was accepted by the provider but local settlement failed; reconciliation is required");
+        Payment existing = paymentRepository.findByOrderId(request.getOrderId()).orElse(null);
+        if (existing != null) {
+            if (existing.getMethod() == PaymentMethod.CASH_ON_DELIVERY
+                    && existing.getAmount().compareTo(request.getAmount()) == 0) {
+                return mapToResponse(existing);
             }
+            throw new ConflictException("A payment record already exists for this order");
         }
 
-        try {
-            reserved.setStatus(PaymentStatus.FAILED);
-            reserved.setTransactionId(result.transactionId());
-            reserved.setCollectionStatus(PaymentCollectionStatus.NOT_REQUIRED);
+        Payment codPayment = paymentRepository.save(Payment.builder()
+                .orderId(request.getOrderId())
+                .amount(request.getAmount())
+                .method(PaymentMethod.CASH_ON_DELIVERY)
+                .status(PaymentStatus.PENDING)
+                .idempotencyKey("order-" + request.getOrderId())
+                .collectionStatus(PaymentCollectionStatus.PENDING)
+                .build());
 
-            return mapToResponse(paymentRepository.save(reserved));
-        } catch (RuntimeException ex) {
-            paymentReservationService.markFailed(
-                    reserved.getId(), ex.getMessage());
-            throw new ConflictException(
-                    "Payment was declined by the provider and could not be finalized locally");
-        }
+        // Do not move the order to PROCESSING here. The administrator must first
+        // confirm the WhatsApp conversation, then explicitly start fulfillment.
+        return mapToResponse(codPayment);
     }
 
     @Transactional
@@ -218,9 +148,14 @@ public class PaymentService {
 
     private PaymentResponse mapToResponse(Payment payment) {
         return PaymentResponse.builder()
-                .id(payment.getId()).orderId(payment.getOrderId()).amount(payment.getAmount())
-                .method(payment.getMethod()).status(payment.getStatus())
-                .transactionId(payment.getTransactionId()).collectionStatus(payment.getCollectionStatus())
-                .createdAt(payment.getCreatedAt()).build();
+                .id(payment.getId())
+                .orderId(payment.getOrderId())
+                .amount(payment.getAmount())
+                .method(payment.getMethod())
+                .status(payment.getStatus())
+                .transactionId(payment.getTransactionId())
+                .collectionStatus(payment.getCollectionStatus())
+                .createdAt(payment.getCreatedAt())
+                .build();
     }
 }
